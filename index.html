@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设备到货数据大屏</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #0a0e17;
+  color: #e2e8f0;
+  font-family: -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+body::before {
+  content: ''; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: radial-gradient(ellipse at 50% 0%, rgba(59,130,246,0.08) 0%, transparent 60%),
+              radial-gradient(ellipse at 80% 20%, rgba(52,211,153,0.05) 0%, transparent 50%);
+  pointer-events: none; z-index: 0;
+}
+
+.container { position: relative; z-index: 1; max-width: 1400px; margin: 0 auto; padding: 20px 24px; }
+
+/* 上传区 */
+.upload-zone {
+  display: flex; justify-content: center; align-items: center;
+  flex-direction: column; gap: 12px;
+  padding: 60px 20px;
+  border: 2px dashed #334155;
+  border-radius: 16px;
+  cursor: pointer;
+  transition: all 0.3s;
+  background: rgba(30,41,59,0.3);
+  margin-bottom: 24px;
+}
+.upload-zone:hover { border-color: #60a5fa; background: rgba(59,130,246,0.08); }
+.upload-zone.has-data { padding: 16px 20px; margin-bottom: 0; flex-direction: row; border-style: solid; border-color: #1e3a5f; cursor: default; }
+.upload-icon { font-size: 48px; opacity: 0.6; }
+.upload-text { color: #94a3b8; font-size: 15px; }
+.upload-hint { color: #64748b; font-size: 13px; }
+.upload-zone.has-data .upload-icon { font-size: 24px; }
+.upload-zone.has-data .upload-text { font-size: 13px; color: #64748b; }
+
+/* 隐藏区 */
+#mainContent { display: none; }
+#mainContent.show { display: block; }
+
+/* 标题 */
+.main-title {
+  text-align: center; font-size: 2.2rem; font-weight: 700; letter-spacing: 4px;
+  background: linear-gradient(90deg, #60a5fa, #34d399, #60a5fa); background-size: 200% 100%;
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  animation: titleShimmer 3s ease infinite;
+}
+@keyframes titleShimmer { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+.sub-title { text-align: center; color: #94a3b8; font-size: 0.9rem; margin-top: 6px; margin-bottom: 28px; }
+
+/* 操作栏 */
+.action-bar { display: flex; justify-content: center; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+.btn {
+  padding: 8px 22px; border-radius: 8px; border: 1px solid #334155;
+  background: rgba(30,41,59,0.6); color: #cbd5e1; cursor: pointer;
+  font-size: 13px; transition: all 0.2s; font-family: inherit;
+}
+.btn:hover { border-color: #60a5fa; color: #fff; background: rgba(59,130,246,0.15); }
+.btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+.btn.primary:hover { background: #1d4ed8; }
+
+/* 指标卡 */
+.metric-row {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-bottom: 24px;
+}
+@media (max-width: 900px) { .metric-row { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 500px) { .metric-row { grid-template-columns: repeat(2, 1fr); } }
+.metric-card {
+  background: linear-gradient(145deg, rgba(30,41,59,0.8) 0%, rgba(26,35,50,0.8) 100%);
+  border: 1px solid #2d3a4a; border-radius: 12px;
+  padding: 20px; text-align: center;
+  transition: transform 0.2s, border-color 0.2s;
+  backdrop-filter: blur(10px);
+}
+.metric-card:hover { transform: translateY(-2px); border-color: #4b5563; }
+.metric-value { font-size: 2.2rem; font-weight: 800; color: #f1f5f9; }
+.metric-value.accent { color: #60a5fa; }
+.metric-label { color: #94a3b8; font-size: 0.82rem; margin-top: 4px; letter-spacing: 1px; }
+.metric-sub { color: #64748b; font-size: 0.72rem; margin-top: 2px; }
+
+/* 图表网格 */
+.chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+@media (max-width: 768px) { .chart-grid { grid-template-columns: 1fr; } }
+.chart-grid.full { grid-template-columns: 1fr; }
+
+.chart-panel {
+  background: rgba(30,41,59,0.4); border: 1px solid #2d3a4a;
+  border-radius: 12px; padding: 18px;
+}
+.chart-panel h3 { font-size: 15px; font-weight: 600; color: #cbd5e1; margin-bottom: 12px; letter-spacing: 0.5px; }
+.chart-box { width: 100%; height: 320px; }
+
+/* 表格 */
+.table-wrap {
+  background: rgba(30,41,59,0.4); border: 1px solid #2d3a4a;
+  border-radius: 12px; padding: 18px; margin-top: 16px; overflow-x: auto;
+}
+.table-wrap h3 { font-size: 15px; font-weight: 600; color: #cbd5e1; margin-bottom: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { background: rgba(30,41,59,0.8); color: #94a3b8; padding: 10px 12px; text-align: left; font-weight: 500; white-space: nowrap; border-bottom: 1px solid #334155; }
+td { padding: 8px 12px; border-bottom: 1px solid #1e293b; color: #cbd5e1; white-space: nowrap; }
+tr:hover td { background: rgba(59,130,246,0.06); }
+
+/* 筛选栏 */
+.filter-row { display: flex; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+.filter-row input, .filter-row select {
+  padding: 6px 12px; border-radius: 6px; border: 1px solid #334155;
+  background: #1e293b; color: #e2e8f0; font-size: 13px; font-family: inherit;
+}
+.filter-row input:focus, .filter-row select:focus { outline: none; border-color: #60a5fa; }
+.filter-count { color: #64748b; font-size: 13px; margin-left: auto; }
+
+/* 底部 */
+.footer { text-align: center; color: #475569; font-size: 0.75rem; padding: 20px 0; }
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #0f172a; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+/* 空状态 */
+.empty-hint { text-align: center; padding: 80px 20px; color: #64748b; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <!-- 上传区 -->
+  <div id="uploadZone" class="upload-zone" onclick="document.getElementById('fileInput').click()">
+    <div class="upload-icon">&#128230;</div>
+    <div class="upload-text">点击此处上传 到货 Excel 文件</div>
+    <div class="upload-hint">支持 .xlsx / .xls 格式 · 数据仅在本地浏览器处理，不会上传到服务器</div>
+  </div>
+  <input type="file" id="fileInput" accept=".xlsx,.xls" style="display:none" onchange="handleFile(event)">
+
+  <!-- 主内容 -->
+  <div id="mainContent">
+
+    <div class="action-bar">
+      <button class="btn primary" onclick="document.getElementById('fileInput').click()">更换数据文件</button>
+      <button class="btn" id="btnDemo" style="display:none">加载演示数据</button>
+    </div>
+
+    <div class="main-title">设备到货数据监控大屏</div>
+    <div class="sub-title" id="subTitle">请上传 Excel 文件</div>
+
+    <!-- KPI 指标卡 -->
+    <div class="metric-row" id="metricRow"></div>
+
+    <!-- 图表第一行 -->
+    <div class="chart-grid">
+      <div class="chart-panel"><h3>每日到货批次趋势</h3><div class="chart-box" id="chartDaily"></div></div>
+      <div class="chart-panel"><h3>周批次趋势</h3><div class="chart-box" id="chartWeekly"></div></div>
+    </div>
+
+    <!-- 图表第二行 -->
+    <div class="chart-grid">
+      <div class="chart-panel"><h3>按机组批次分布</h3><div class="chart-box" id="chartUnit"></div></div>
+      <div class="chart-panel"><h3>按专业批次分布</h3><div class="chart-box" id="chartSpec"></div></div>
+    </div>
+
+    <!-- 热力图 -->
+    <div class="chart-grid full">
+      <div class="chart-panel"><h3>月度到货批次热力</h3><div class="chart-box" id="chartHeatmap"></div></div>
+    </div>
+
+    <!-- 明细表 -->
+    <div class="table-wrap">
+      <h3>批次明细</h3>
+      <div class="filter-row">
+        <input type="date" id="filterDateFrom" onchange="renderTable()" title="起始日期">
+        <span style="color:#94a3b8">至</span>
+        <input type="date" id="filterDateTo" onchange="renderTable()" title="结束日期">
+        <input type="text" id="filterPlate" placeholder="车牌号筛选..." oninput="renderTable()" style="width:140px">
+        <span class="filter-count" id="filterCount"></span>
+      </div>
+      <div style="max-height:400px; overflow-y:auto">
+        <table id="batchTable"><thead></thead><tbody></tbody></table>
+      </div>
+    </div>
+
+    <div class="footer" id="footerInfo"></div>
+  </div>
+</div>
+
+<script>
+// ==================== 全局状态 ====================
+let BATCH_DATA = [];      // 批次汇总
+let RAW_DATA = [];        // 原始明细
+let MAX_DATE = null;
+
+const INVALID_PLATES = new Set(["0", "00000", "/", "\\", "-", "无", "暂无", "冀000", ""]);
+
+// 列名映射（用于自动查找列）
+const COL_KEYS = {
+  plate: ['运输车号', '车牌号', '车号'],
+  date: ['到货日期', '日期'],
+  order: ['送货单号', '单号'],
+  unit: ['机组名称', '机组'],
+  spec: ['专业'],
+  equip: ['设备名称'],
+  qty: ['数量'],
+  weight: ['重量(kg)', '重量'],
+  supplier: ['供货单位', '生产厂家'],
+};
+
+// ==================== 文件处理 ====================
+function handleFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(evt) {
+    try {
+      const wb = XLSX.read(evt.target.result, { type: 'array', cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const json = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+      if (json.length < 2) { alert('文件数据不足，至少需要表头和一行数据'); return; }
+      processData(json);
+      document.getElementById('uploadZone').classList.add('has-data');
+      document.getElementById('mainContent').classList.add('show');
+    } catch(err) {
+      alert('文件解析失败：' + err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+// ==================== 数据处理 ====================
+function processData(rows) {
+  const headers = rows[0].map(h => String(h).trim());
+
+  // 自动匹配列索引
+  function findCol(keys) {
+    for (let k of keys) {
+      let idx = headers.findIndex(h => h.includes(k));
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  }
+
+  const col = {
+    plate: findCol(COL_KEYS.plate),
+    date: findCol(COL_KEYS.date),
+    order: findCol(COL_KEYS.order),
+    unit: findCol(COL_KEYS.unit),
+    spec: findCol(COL_KEYS.spec),
+    equip: findCol(COL_KEYS.equip),
+    qty: findCol(COL_KEYS.qty),
+    weight: findCol(COL_KEYS.weight),
+    supplier: findCol(COL_KEYS.supplier),
+  };
+
+  console.log('匹配到的列索引:', col);
+
+  // 解析数据行
+  RAW_DATA = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || r.every(v => v === '' || v === null || v === undefined)) continue;
+
+    let dateVal = col.date >= 0 ? r[col.date] : '';
+    let dateStr = '';
+    if (dateVal) {
+      if (dateVal instanceof Date) {
+        dateStr = dateVal.toISOString().slice(0,10);
+      } else {
+        // 尝试解析各种日期格式
+        let s = String(dateVal).trim();
+        let m = s.match(/(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/);
+        if (m) {
+          dateStr = m[1] + '-' + m[2].padStart(2,'0') + '-' + m[3].padStart(2,'0');
+        }
+      }
+    }
+
+    let plate = col.plate >= 0 ? String(r[col.plate]).trim() : '';
+
+    RAW_DATA.push({
+      plate: plate,
+      date: dateStr,
+      order: col.order >= 0 ? String(r[col.order]).trim() : '',
+      unit: col.unit >= 0 ? String(r[col.unit]).trim() : '',
+      spec: col.spec >= 0 ? String(r[col.spec]).trim() : '',
+      equip: col.equip >= 0 ? String(r[col.equip]).trim() : '',
+      qty: col.qty >= 0 ? (parseFloat(r[col.qty]) || 0) : 0,
+      weight: col.weight >= 0 ? (parseFloat(r[col.weight]) || 0) : 0,
+      supplier: col.supplier >= 0 ? String(r[col.supplier]).trim() : '',
+    });
+  }
+
+  console.log('原始数据行数:', RAW_DATA.length);
+
+  // 过滤有效数据
+  const valid = RAW_DATA.filter(d =>
+    d.date && d.plate && !INVALID_PLATES.has(d.plate)
+  );
+
+  // 计算批次：车牌 + 日期 = 一批
+  const batchMap = new Map();
+  valid.forEach(d => {
+    const key = d.plate + '|' + d.date;
+    if (!batchMap.has(key)) {
+      batchMap.set(key, { plate: d.plate, date: d.date, orders: new Set(), units: new Set(), rows: 0, qty: 0, weight: 0 });
+    }
+    const b = batchMap.get(key);
+    if (d.order) b.orders.add(d.order);
+    if (d.unit) b.units.add(d.unit);
+    b.rows++;
+    b.qty += d.qty;
+    b.weight += d.weight;
+  });
+
+  BATCH_DATA = [];
+  batchMap.forEach((b) => {
+    BATCH_DATA.push({
+      date: b.date,
+      plate: b.plate,
+      units: [...b.units].join('、'),
+      orders: [...b.orders].join('、'),
+      orderCount: b.orders.size,
+      rowCount: b.rows,
+      qty: b.qty,
+      weight: Math.round(b.weight * 10) / 10,
+    });
+  });
+  BATCH_DATA.sort((a, b) => b.date.localeCompare(a.date));
+
+  // 计算全局日期范围
+  const dates = BATCH_DATA.map(d => d.date).filter(Boolean).sort();
+  MAX_DATE = dates[dates.length - 1] || '';
+
+  console.log('批次数:', BATCH_DATA.length, '最大日期:', MAX_DATE);
+
+  // 渲染所有视图
+  renderAll();
+}
+
+// ==================== KPI 计算 ====================
+function getWeekMonthBatches() {
+  if (!MAX_DATE || !BATCH_DATA.length) return { week: [], month: [] };
+
+  const maxD = new Date(MAX_DATE);
+  const dayOfWeek = maxD.getDay() || 7; // 周日=7
+  const monday = new Date(maxD);
+  monday.setDate(maxD.getDate() - dayOfWeek + 1);
+  monday.setHours(0,0,0,0);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  sunday.setHours(23,59,59,999);
+
+  const weekBatches = BATCH_DATA.filter(d => {
+    const dt = new Date(d.date);
+    return dt >= monday && dt <= sunday;
+  });
+
+  const monthBatches = BATCH_DATA.filter(d => {
+    const dt = new Date(d.date);
+    return dt.getFullYear() === maxD.getFullYear() && dt.getMonth() === maxD.getMonth();
+  });
+
+  return { week: weekBatches, month: monthBatches };
+}
+
+// ==================== 渲染 ====================
+function renderAll() {
+  const { week, month } = getWeekMonthBatches();
+  const totalWeightT = Math.round(BATCH_DATA.reduce((s, d) => s + d.weight, 0)) / 1000;
+  const totalQty = BATCH_DATA.reduce((s, d) => s + d.qty, 0);
+
+  // 标题
+  const minDate = BATCH_DATA.length ? BATCH_DATA[BATCH_DATA.length-1].date : '';
+  document.getElementById('subTitle').innerHTML =
+    `数据范围：${minDate} ~ ${MAX_DATE}　|　数据截止：${MAX_DATE}　|　总明细 ${RAW_DATA.length} 行`;
+
+  // KPI 卡片
+  document.getElementById('metricRow').innerHTML = `
+    <div class="metric-card">
+      <div class="metric-value accent">${week.length}</div>
+      <div class="metric-label">本周到货 · 批次</div>
+      <div class="metric-sub">${MAX_DATE} 所在周</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">${month.length}</div>
+      <div class="metric-label">${MAX_DATE ? new Date(MAX_DATE).getMonth()+1 : ''}月到货 · 批次</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">${BATCH_DATA.length}</div>
+      <div class="metric-label">累计总批次</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">${totalWeightT.toLocaleString('zh-CN', {maximumFractionDigits:1})}</div>
+      <div class="metric-label">累计总重量（吨）</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">${totalQty.toLocaleString('zh-CN')}</div>
+      <div class="metric-label">累计总件数</div>
+    </div>
+  `;
+
+  // 图表
+  renderDailyChart();
+  renderWeeklyChart();
+  renderUnitChart();
+  renderSpecChart();
+  renderHeatmap();
+
+  // 表格
+  document.getElementById('filterDateFrom').value = '';
+  document.getElementById('filterDateTo').value = '';
+  document.getElementById('filterPlate').value = '';
+  renderTable();
+
+  // 页脚
+  document.getElementById('footerInfo').innerHTML =
+    `原始数据 ${RAW_DATA.length} 行 · 批次计算规则：同一车牌 + 同一天 = 一批 · <span id="genTime"></span>`;
+  document.getElementById('genTime').textContent =
+    new Date().toLocaleString('zh-CN');
+}
+
+// ==================== 图表渲染 ====================
+const chartTheme = {
+  textStyle: { color: '#94a3b8' },
+  grid: { left: 50, right: 20, top: 15, bottom: 30 },
+};
+
+function initChart(domId) {
+  const dom = document.getElementById(domId);
+  if (!dom) return null;
+  let chart = dom._echartInstance;
+  if (chart) chart.dispose();
+  chart = echarts.init(dom);
+  dom._echartInstance = chart;
+  return chart;
+}
+
+// 每日批次趋势
+function renderDailyChart() {
+  const chart = initChart('chartDaily');
+  if (!chart) return;
+
+  const dailyMap = new Map();
+  BATCH_DATA.forEach(d => {
+    dailyMap.set(d.date, (dailyMap.get(d.date) || 0) + 1);
+  });
+  const daily = [...dailyMap.entries()].sort((a,b) => a[0].localeCompare(b[0]));
+  const dates = daily.map(d => d[0]);
+  const values = daily.map(d => d[1]);
+
+  // 3日均线
+  const ma3 = [];
+  for (let i = 0; i < values.length; i++) {
+    let sum = 0, cnt = 0;
+    for (let j = Math.max(0, i-2); j <= i; j++) { sum += values[j]; cnt++; }
+    ma3.push(+(sum/cnt).toFixed(1));
+  }
+
+  chart.setOption({
+    ...chartTheme,
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
+             axisLabel: { color: '#94a3b8', rotate: 45, fontSize: 11 } },
+    yAxis: { type: 'value', name: '批次数', splitLine: { lineStyle: { color: '#1e293b' } },
+             nameTextStyle: { color: '#94a3b8' } },
+    series: [
+      { name: '批次数', type: 'bar', data: values, itemStyle: { color: '#3b82f6', borderRadius: [4,4,0,0] } },
+      { name: '3日均线', type: 'line', data: ma3, smooth: true,
+        lineStyle: { color: '#34d399', width: 2.5 }, symbol: 'circle', symbolSize: 5,
+        itemStyle: { color: '#34d399' } }
+    ]
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+// 周批次趋势
+function renderWeeklyChart() {
+  const chart = initChart('chartWeekly');
+  if (!chart) return;
+
+  const weekMap = new Map();
+  BATCH_DATA.forEach(d => {
+    const dt = new Date(d.date);
+    const year = dt.getFullYear();
+    // ISO week
+    const start = new Date(year, 0, 1);
+    const diff = (dt - start) / 86400000;
+    const weekNum = Math.ceil((diff + start.getDay() + 1) / 7);
+    const key = String(year).slice(2) + '-W' + String(weekNum).padStart(2,'0');
+    weekMap.set(key, (weekMap.get(key) || 0) + 1);
+  });
+  const weekly = [...weekMap.entries()].sort((a,b) => a[0].localeCompare(b[0]));
+
+  chart.setOption({
+    ...chartTheme,
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: weekly.map(d => d[0]), axisLine: { lineStyle: { color: '#334155' } },
+             axisLabel: { color: '#94a3b8', rotate: -45, fontSize: 11 } },
+    yAxis: { type: 'value', name: '批次数', splitLine: { lineStyle: { color: '#1e293b' } } },
+    series: [{
+      type: 'bar', data: weekly.map(d => d[1]),
+      itemStyle: {
+        color: new echarts.graphic.LinearGradient(0,0,0,1,
+          [{offset:0, color:'#60a5fa'},{offset:1, color:'#1e3a5f'}])
+      }
+    }]
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+// 机组分布
+function renderUnitChart() {
+  const chart = initChart('chartUnit');
+  if (!chart) return;
+
+  const unitMap = new Map();
+  BATCH_DATA.forEach(d => {
+    const units = d.units.split('、');
+    units.forEach(u => {
+      u = u.trim();
+      if (u) unitMap.set(u, (unitMap.get(u) || 0) + 1);
+    });
+  });
+  const data = [...unitMap.entries()].sort((a,b) => a[1] - b[1]);
+
+  chart.setOption({
+    ...chartTheme,
+    tooltip: { trigger: 'axis' },
+    grid: { ...chartTheme.grid, left: 80 },
+    xAxis: { type: 'value', name: '批次数', splitLine: { lineStyle: { color: '#1e293b' } } },
+    yAxis: { type: 'category', data: data.map(d => d[0]),
+             axisLine: { lineStyle: { color: '#334155' } }, axisLabel: { color: '#94a3b8' } },
+    series: [{
+      type: 'bar', data: data.map(d => d[1]),
+      label: { show: true, position: 'right', color: '#cbd5e1' },
+      itemStyle: { borderRadius: [0,4,4,0], color: '#3b82f6' }
+    }]
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+// 专业分布
+function renderSpecChart() {
+  const chart = initChart('chartSpec');
+  if (!chart) return;
+
+  const specMap = new Map();
+  BATCH_DATA.forEach(d => {
+    // 通过明细找到该批次对应的专业
+    const matching = RAW_DATA.filter(r =>
+      r.plate === d.plate && r.date === d.date
+    );
+    const specs = new Set(matching.map(r => r.spec).filter(Boolean));
+    specs.forEach(s => specMap.set(s, (specMap.get(s) || 0) + 1));
+  });
+  const data = [...specMap.entries()].sort((a,b) => a[1] - b[1]);
+
+  chart.setOption({
+    ...chartTheme,
+    tooltip: { trigger: 'axis' },
+    grid: { ...chartTheme.grid, left: 80 },
+    xAxis: { type: 'value', name: '批次数', splitLine: { lineStyle: { color: '#1e293b' } } },
+    yAxis: { type: 'category', data: data.map(d => d[0]),
+             axisLine: { lineStyle: { color: '#334155' } }, axisLabel: { color: '#94a3b8' } },
+    series: [{
+      type: 'bar', data: data.map(d => d[1]),
+      label: { show: true, position: 'right', color: '#cbd5e1' },
+      itemStyle: { borderRadius: [0,4,4,0],
+        color: new echarts.graphic.LinearGradient(0,0,1,0,
+          [{offset:0, color:'#065f46'},{offset:1, color:'#34d399'}])
+      }
+    }]
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+// 月度热力图
+function renderHeatmap() {
+  const chart = initChart('chartHeatmap');
+  if (!chart) return;
+
+  const monthDayMap = new Map();
+  BATCH_DATA.forEach(d => {
+    const parts = d.date.split('-');
+    const ym = parts[0] + '-' + parts[1];
+    const day = parseInt(parts[2]);
+    const key = ym + '|' + day;
+    monthDayMap.set(key, (monthDayMap.get(key) || 0) + 1);
+  });
+
+  // 收集所有月份（倒序）
+  const months = [...new Set(BATCH_DATA.map(d => d.date.slice(0,7)))].sort().reverse();
+  const days = Array.from({length: 31}, (_,i) => i+1);
+
+  const heatData = [];
+  months.forEach((m, mi) => {
+    days.forEach(d => {
+      const v = monthDayMap.get(m + '|' + d) || 0;
+      heatData.push([d-1, mi, v]);
+    });
+  });
+
+  chart.setOption({
+    ...chartTheme,
+    tooltip: {
+      formatter: function(p) {
+        return months[p.data[1]] + ' ' + p.data[0] + '日<br/>批次数: ' + p.data[2];
+      }
+    },
+    grid: { left: 60, right: 40, top: 10, bottom: 20 },
+    xAxis: {
+      type: 'category', data: days, name: '日',
+      axisLabel: { color: '#94a3b8', fontSize: 10, interval: 2 },
+      splitArea: { show: true, areaStyle: { color: ['rgba(0,0,0,0)', 'rgba(255,255,255,0.02)'] } }
+    },
+    yAxis: {
+      type: 'category', data: months, name: '月份',
+      axisLabel: { color: '#94a3b8' },
+    },
+    visualMap: {
+      min: 0, max: Math.max(...heatData.map(d=>d[2]), 1),
+      calculable: true, orient: 'vertical', right: 10, top: 'center',
+      inRange: { color: ['#0a1628', '#1e3a5f', '#1e40af', '#3b82f6', '#60a5fa'] },
+      textStyle: { color: '#94a3b8' }
+    },
+    series: [{
+      type: 'heatmap', data: heatData,
+      label: { show: true, color: '#94a3b8', fontSize: 9 },
+      emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(0,0,0,0.5)' } }
+    }]
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+// ==================== 表格渲染 ====================
+function renderTable() {
+  const dateFrom = document.getElementById('filterDateFrom').value;
+  const dateTo = document.getElementById('filterDateTo').value;
+  const plateFilter = document.getElementById('filterPlate').value.trim().toUpperCase();
+
+  let filtered = [...BATCH_DATA];
+  if (dateFrom) filtered = filtered.filter(d => d.date >= dateFrom);
+  if (dateTo) filtered = filtered.filter(d => d.date <= dateTo);
+  if (plateFilter) filtered = filtered.filter(d => d.plate.toUpperCase().includes(plateFilter));
+
+  document.getElementById('filterCount').textContent = `共 ${filtered.length} 批`;
+
+  // 表头
+  const thead = document.getElementById('batchTable').querySelector('thead');
+  thead.innerHTML = `<tr>
+    <th>日期</th><th>车牌号</th><th>机组</th><th>送货单号</th>
+    <th>单号数</th><th>明细行</th><th>总件数</th><th>总重量(kg)</th>
+  </tr>`;
+
+  // 表体
+  const tbody = document.getElementById('batchTable').querySelector('tbody');
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#64748b;padding:40px">无匹配数据</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(d => `
+    <tr>
+      <td>${d.date}</td>
+      <td>${d.plate}</td>
+      <td>${d.units}</td>
+      <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis">${d.orders}</td>
+      <td>${d.orderCount}</td>
+      <td>${d.rowCount}</td>
+      <td>${d.qty.toLocaleString('zh-CN')}</td>
+      <td>${d.weight.toLocaleString('zh-CN', {maximumFractionDigits:0})}</td>
+    </tr>
+  `).join('');
+}
+
+// ==================== 响应式图表 resize ====================
+window.addEventListener('resize', () => {
+  ['chartDaily','chartWeekly','chartUnit','chartSpec','chartHeatmap'].forEach(id => {
+    const dom = document.getElementById(id);
+    if (dom && dom._echartInstance) dom._echartInstance.resize();
+  });
+});
+</script>
+</body>
+</html>
